@@ -2,9 +2,11 @@
 //! (`StorageDeviceTemperatureProperty`).
 //!
 //! Works for NVMe and modern SATA/AHCI/SCSI drives without kernel drivers or
-//! third-party DLLs. Opening `\\.\PhysicalDrive<n>` requires administrator
-//! privileges; when unelevated (`ERROR_ACCESS_DENIED`), the reader backs off
-//! gracefully and returns `None` instead of retrying aggressively every tick.
+//! third-party DLLs. Opens `\\.\PhysicalDrive<n>` with `dwDesiredAccess = 0`
+//! first (metadata-only query, which works without administrator privileges on
+//! many Windows 10/11 `stornvme.sys` drives), falling back to `GENERIC_READ`
+//! if needed. When unelevated and denied (`ERROR_ACCESS_DENIED`), the reader
+//! backs off gracefully and returns `None` instead of retrying every tick.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -105,34 +107,52 @@ pub fn read_disk_temperature_c(disk_number: u32) -> Option<f32> {
     result
 }
 
-fn probe_disk_temperature(disk_number: u32, now: Instant) -> CacheEntry {
-    let path: Vec<u16> = format!(r"\\.\PhysicalDrive{disk_number}")
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-
-    let handle = match unsafe {
+fn open_drive(
+    path_ptr: *const u16,
+    desired_access: u32,
+) -> Result<windows::Win32::Foundation::HANDLE, u32> {
+    unsafe {
         CreateFileW(
-            PCWSTR::from_raw(path.as_ptr()),
-            GENERIC_READ.0,
+            PCWSTR::from_raw(path_ptr),
+            desired_access,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL,
             None,
         )
-    } {
+    }
+    .map_err(|err| err.code().0 as u32 & 0xFFFF)
+}
+
+fn probe_disk_temperature(disk_number: u32, now: Instant) -> CacheEntry {
+    let path: Vec<u16> = format!(r"\\.\PhysicalDrive{disk_number}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let handle = match open_drive(path.as_ptr(), 0) {
         Ok(h) => h,
-        Err(err) => {
-            let code = err.code().0 as u32 & 0xFFFF;
-            let backoff = if code == ERROR_ACCESS_DENIED.0 {
-                DENIED_BACKOFF
-            } else {
-                REFRESH_INTERVAL
-            };
+        Err(code) if code == ERROR_ACCESS_DENIED.0 => {
+            match open_drive(path.as_ptr(), GENERIC_READ.0) {
+                Ok(h) => h,
+                Err(code2) => {
+                    let backoff = if code2 == ERROR_ACCESS_DENIED.0 {
+                        DENIED_BACKOFF
+                    } else {
+                        REFRESH_INTERVAL
+                    };
+                    return CacheEntry::Temp {
+                        value: None,
+                        next_probe: now + backoff,
+                    };
+                }
+            }
+        }
+        Err(_) => {
             return CacheEntry::Temp {
                 value: None,
-                next_probe: now + backoff,
+                next_probe: now + REFRESH_INTERVAL,
             };
         }
     };
