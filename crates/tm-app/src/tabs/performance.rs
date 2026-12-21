@@ -1584,9 +1584,14 @@ fn build_resource_list(app: &TaskManApp) -> Vec<ResourceEntry> {
             key: d.mount.clone(),
             title: format!("{} {}", i18n::tr(K::DiskTitle), d.id),
             subtitle: disk_media_label(d),
-            value_line: d
-                .active_pct
-                .map_or_else(|| "\u{2014}".into(), format::format_pct_hdr),
+            value_line: format!(
+                "{}{}",
+                d.active_pct
+                    .map_or_else(|| "\u{2014}".into(), format::format_pct_hdr),
+                d.temperature_c
+                    .map(|t| format!("  ({t:.0} °C)"))
+                    .unwrap_or_default()
+            ),
         });
     }
 
@@ -3434,38 +3439,42 @@ fn disk_page(app: &mut TaskManApp, ui: &mut egui::Ui, pal: &Palette, entry: &Res
                 // Either way the platform's 0.0 placeholder must not print as
                 // "0 B/s".
                 let counters_measured = disk.rates_measured;
-                big_stat(
-                    ui,
-                    pal,
-                    i18n::tr(K::StatActiveTime),
-                    &disk
-                        .active_pct
-                        .map_or_else(|| "\u{2014}".into(), format::format_pct_hdr),
-                    w,
-                );
-                big_stat(
-                    ui,
-                    pal,
-                    i18n::tr(K::StatRead),
-                    &rate_or_dash(counters_measured, disk.read_bps),
-                    w,
-                );
-                big_stat(
-                    ui,
-                    pal,
-                    i18n::tr(K::StatWrite),
-                    &rate_or_dash(counters_measured, disk.write_bps),
-                    w,
-                );
-                if let Some(t) = disk.temperature_c {
+                ui.horizontal_top(|ui| {
                     big_stat(
                         ui,
                         pal,
-                        i18n::tr(K::StatTemperature),
-                        &format!("{t:.0} °C"),
+                        i18n::tr(K::StatActiveTime),
+                        &disk
+                            .active_pct
+                            .map_or_else(|| "\u{2014}".into(), format::format_pct_hdr),
                         w,
                     );
-                }
+                    if let Some(t) = disk.temperature_c {
+                        big_stat(
+                            ui,
+                            pal,
+                            i18n::tr(K::StatTemperature),
+                            &format!("{t:.0} °C"),
+                            w,
+                        );
+                    }
+                });
+                ui.horizontal_top(|ui| {
+                    big_stat(
+                        ui,
+                        pal,
+                        i18n::tr(K::StatRead),
+                        &rate_or_dash(counters_measured, disk.read_bps),
+                        w,
+                    );
+                    big_stat(
+                        ui,
+                        pal,
+                        i18n::tr(K::StatWrite),
+                        &rate_or_dash(counters_measured, disk.write_bps),
+                        w,
+                    );
+                });
             });
         },
         |ui| {

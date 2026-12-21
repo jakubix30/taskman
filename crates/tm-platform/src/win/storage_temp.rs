@@ -23,8 +23,12 @@ use windows::Win32::System::IO::DeviceIoControl;
 use windows::core::PCWSTR;
 
 const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+const STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY: u32 = 49;
 const STORAGE_DEVICE_TEMPERATURE_PROPERTY: u32 = 51;
 const PROPERTY_STANDARD_QUERY: u32 = 0;
+const PROTOCOL_TYPE_NVME: u32 = 3;
+const NVME_DATA_TYPE_LOG_PAGE: u32 = 2;
+const NVME_LOG_PAGE_HEALTH_INFO: u32 = 0x02;
 
 /// How long to reuse a temperature reading (or non-fatal miss) per disk.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -157,6 +161,41 @@ fn probe_disk_temperature(disk_number: u32, now: Instant) -> CacheEntry {
         }
     };
 
+    match query_standard_temperature(handle) {
+        Ok(Some(t)) => {
+            let _ = unsafe { CloseHandle(handle) };
+            CacheEntry::Temp {
+                value: Some(t),
+                next_probe: now + REFRESH_INTERVAL,
+            }
+        }
+        Ok(None) | Err(_) => {
+            // Some NVMe controllers (e.g. Kingston SNVS500G) fail
+            // `StorageDeviceTemperatureProperty` with ERROR_IO_DEVICE while
+            // still exposing Composite Temperature via the NVMe SMART/Health
+            // Information log page (0x02).
+            let nvme_res = query_nvme_health_temperature(handle);
+            let _ = unsafe { CloseHandle(handle) };
+            match nvme_res {
+                Ok(temp) => CacheEntry::Temp {
+                    value: temp,
+                    next_probe: now + REFRESH_INTERVAL,
+                },
+                Err(code) if code == ERROR_INVALID_FUNCTION.0 || code == ERROR_NOT_SUPPORTED.0 => {
+                    CacheEntry::Unsupported
+                }
+                Err(_) => CacheEntry::Temp {
+                    value: None,
+                    next_probe: now + REFRESH_INTERVAL,
+                },
+            }
+        }
+    }
+}
+
+fn query_standard_temperature(
+    handle: windows::Win32::Foundation::HANDLE,
+) -> Result<Option<f32>, u32> {
     let query = StoragePropertyQuery {
         property_id: STORAGE_DEVICE_TEMPERATURE_PROPERTY,
         query_type: PROPERTY_STANDARD_QUERY,
@@ -165,7 +204,7 @@ fn probe_disk_temperature(disk_number: u32, now: Instant) -> CacheEntry {
     let mut buffer = [0u8; 512];
     let mut bytes_returned: u32 = 0;
 
-    let io_res = unsafe {
+    unsafe {
         DeviceIoControl(
             handle,
             IOCTL_STORAGE_QUERY_PROPERTY,
@@ -176,26 +215,66 @@ fn probe_disk_temperature(disk_number: u32, now: Instant) -> CacheEntry {
             Some(&mut bytes_returned),
             None,
         )
-    };
-    let _ = unsafe { CloseHandle(handle) };
-
-    match io_res {
-        Ok(()) => CacheEntry::Temp {
-            value: parse_temperature_descriptor(&buffer[..bytes_returned as usize]),
-            next_probe: now + REFRESH_INTERVAL,
-        },
-        Err(err) => {
-            let code = err.code().0 as u32 & 0xFFFF;
-            if code == ERROR_INVALID_FUNCTION.0 || code == ERROR_NOT_SUPPORTED.0 {
-                CacheEntry::Unsupported
-            } else {
-                CacheEntry::Temp {
-                    value: None,
-                    next_probe: now + REFRESH_INTERVAL,
-                }
-            }
-        }
     }
+    .map(|()| parse_temperature_descriptor(&buffer[..bytes_returned as usize]))
+    .map_err(|err| err.code().0 as u32 & 0xFFFF)
+}
+
+fn query_nvme_health_temperature(
+    handle: windows::Win32::Foundation::HANDLE,
+) -> Result<Option<f32>, u32> {
+    const QUERY_HEADER_LEN: usize = 8;
+    const PROTO_DATA_LEN: usize = 40;
+    const LOG_LEN: usize = 512;
+    let mut buf = [0u8; QUERY_HEADER_LEN + PROTO_DATA_LEN + LOG_LEN];
+
+    buf[0..4].copy_from_slice(&STORAGE_ADAPTER_PROTOCOL_SPECIFIC_PROPERTY.to_ne_bytes());
+    buf[4..8].copy_from_slice(&PROPERTY_STANDARD_QUERY.to_ne_bytes());
+    // STORAGE_PROTOCOL_SPECIFIC_DATA
+    buf[8..12].copy_from_slice(&PROTOCOL_TYPE_NVME.to_ne_bytes());
+    buf[12..16].copy_from_slice(&NVME_DATA_TYPE_LOG_PAGE.to_ne_bytes());
+    buf[16..20].copy_from_slice(&NVME_LOG_PAGE_HEALTH_INFO.to_ne_bytes());
+    buf[20..24].copy_from_slice(&0u32.to_ne_bytes());
+    buf[24..28].copy_from_slice(&(PROTO_DATA_LEN as u32).to_ne_bytes());
+    buf[28..32].copy_from_slice(&(LOG_LEN as u32).to_ne_bytes());
+
+    let mut bytes_returned: u32 = 0;
+    unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(buf.as_ptr().cast::<c_void>()),
+            buf.len() as u32,
+            Some(buf.as_mut_ptr().cast::<c_void>()),
+            buf.len() as u32,
+            Some(&mut bytes_returned),
+            None,
+        )
+    }
+    .map(|()| {
+        let len = bytes_returned as usize;
+        let offset = QUERY_HEADER_LEN + PROTO_DATA_LEN;
+        if len >= offset + 3 {
+            parse_nvme_health_log(&buf[offset..len])
+        } else {
+            None
+        }
+    })
+    .map_err(|err| err.code().0 as u32 & 0xFFFF)
+}
+
+/// Extract Composite Temperature (bytes 1..3, little-endian Kelvin) from an
+/// NVMe SMART/Health Information log page (0x02).
+fn parse_nvme_health_log(log: &[u8]) -> Option<f32> {
+    if log.len() < 3 {
+        return None;
+    }
+    let kelvin = u16::from_le_bytes([log[1], log[2]]);
+    if kelvin == 0 {
+        return None;
+    }
+    let celsius = kelvin as i32 - 273;
+    (-20..=120).contains(&celsius).then_some(celsius as f32)
 }
 
 /// Extract the first sane temperature reading (°C) from a raw
@@ -252,5 +331,14 @@ mod tests {
     #[test]
     fn rejects_truncated_descriptor() {
         assert_eq!(parse_temperature_descriptor(&[0u8; 16]), None);
+    }
+
+    #[test]
+    fn parses_nvme_health_log_temperature() {
+        let mut log = [0u8; 16];
+        log[1..3].copy_from_slice(&332u16.to_le_bytes());
+        assert_eq!(parse_nvme_health_log(&log), Some(59.0));
+        assert_eq!(parse_nvme_health_log(&[0u8; 2]), None);
+        assert_eq!(parse_nvme_health_log(&[0u8; 16]), None);
     }
 }
