@@ -3457,6 +3457,15 @@ fn disk_page(app: &mut TaskManApp, ui: &mut egui::Ui, pal: &Palette, entry: &Res
                     &rate_or_dash(counters_measured, disk.write_bps),
                     w,
                 );
+                if let Some(t) = disk.temperature_c {
+                    big_stat(
+                        ui,
+                        pal,
+                        i18n::tr(K::StatTemperature),
+                        &format!("{t:.0} °C"),
+                        w,
+                    );
+                }
             });
         },
         |ui| {

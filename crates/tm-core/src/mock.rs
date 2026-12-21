@@ -108,6 +108,7 @@ pub fn snapshot(seed: u32) -> Snapshot {
             total_written_bytes: 987654321,
             model: String::new(),
             volumes: Vec::new(),
+            temperature_c: None,
         }],
         volumes: vec![VolumeInfo {
             mount: "C:\\".into(),

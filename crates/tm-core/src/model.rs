@@ -254,6 +254,10 @@ pub struct DiskInfo {
     /// reported.
     #[serde(default)]
     pub volumes: Vec<String>,
+    /// Current drive temperature in °C when reported by the platform
+    /// (Windows `IOCTL_STORAGE_QUERY_PROPERTY(StorageDeviceTemperatureProperty)`).
+    #[serde(default)]
+    pub temperature_c: Option<f32>,
 }
 
 /// One physical disk's active time spent on one process.

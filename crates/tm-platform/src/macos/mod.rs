@@ -270,6 +270,7 @@ impl SystemCollector for MacCollector {
                         total_written_bytes: io.total_written_bytes,
                         model: String::new(),
                         volumes: Vec::new(),
+                        temperature_c: None,
                     }
                 })
                 .collect(),

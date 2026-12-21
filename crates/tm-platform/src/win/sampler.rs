@@ -1429,6 +1429,7 @@ impl Sampler {
                 total_written_bytes: 0,
                 model: String::new(),
                 volumes: Vec::new(),
+                temperature_c: super::storage_temp::read_disk_temperature_c(number),
             });
         }
         for (i, (mount, media, total_bytes, free_bytes)) in volumes.into_iter().enumerate() {
@@ -1455,6 +1456,7 @@ impl Sampler {
                 total_written_bytes: 0,
                 model: String::new(),
                 volumes: Vec::new(),
+                temperature_c: None,
             });
         }
         (disks, volume_infos)
