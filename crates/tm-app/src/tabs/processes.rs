@@ -2058,6 +2058,19 @@ fn context_menu(app: &mut TaskManApp, ui: &mut egui::Ui, row: &RowData) {
         }
         ui.close();
     }
+    #[cfg(target_os = "windows")]
+    if menu::item(ui, "Free RAM (EmptyWorkingSet)").clicked() {
+        let actions = app.actions.clone();
+        let pid = row.pid;
+        let epoch = row.start_epoch_s;
+        let name = row.name.clone();
+        app.run_action(
+            &ctx,
+            move || format!("Trimmed working set for {name}"),
+            move || actions.empty_working_set(pid, epoch),
+        );
+        ui.close();
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     menu::submenu(ui, &batch_label(i18n::tr(K::CreateDumpFile)), |ui| {
         for (dump_type, key, tip_key) in [

@@ -138,7 +138,7 @@ pub mod text_rendering;
 mod threads_map;
 pub mod titlebar;
 pub(crate) mod users;
-mod version;
+pub(crate) mod version;
 /// Native caption appearance (DWM attributes) — see `window_chrome`.
 pub mod window_chrome;
 mod windows_enum;

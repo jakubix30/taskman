@@ -28,6 +28,28 @@ pub mod linux_telemetry;
 /// SMBIOS Type 16/17 RAM hardware parser shared across Windows and Linux.
 pub mod smbios;
 pub mod tools;
+
+/// Cached `[description, company]` file-version lookup for module/DLL tables.
+pub fn query_file_version_info(path: &str) -> [String; 2] {
+    #[cfg(target_os = "windows")]
+    {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        static CACHE: OnceLock<Mutex<HashMap<String, [String; 2]>>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Some(hit) = tm_core::sync::lock(cache).get(path) {
+            return hit.clone();
+        }
+        let val = win::version::query(path);
+        tm_core::sync::lock(cache).insert(path.to_string(), val.clone());
+        val
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        [String::new(), String::new()]
+    }
+}
 pub mod verify;
 /// Freedesktop icon-theme lookup, shared by the Unix backends. Platform-
 /// neutral on purpose so its tests run on every host.

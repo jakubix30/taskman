@@ -112,12 +112,14 @@ enum SortColumn {
     Activity,
     Samples,
     SampleShare,
+    Description,
+    Company,
     Path,
 }
 
 impl SortColumn {
     /// Display order of the columns.
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Name,
         Self::Base,
         Self::Size,
@@ -125,6 +127,8 @@ impl SortColumn {
         Self::Activity,
         Self::Samples,
         Self::SampleShare,
+        Self::Description,
+        Self::Company,
         Self::Path,
     ];
 
@@ -137,6 +141,8 @@ impl SortColumn {
             Self::Activity => "activity",
             Self::Samples => "code_samples",
             Self::SampleShare => "sample_share",
+            Self::Description => "description",
+            Self::Company => "company",
             Self::Path => "path",
         }
     }
@@ -707,6 +713,16 @@ fn compare_modules(a: &ProcessModule, b: &ProcessModule, sort: SortColumn) -> Or
         SortColumn::Name => tablekit::cmp_ignore_case(&a.name, &b.name),
         SortColumn::Base => a.base_address.cmp(&b.base_address),
         SortColumn::Size => a.size_bytes.cmp(&b.size_bytes),
+        SortColumn::Description => {
+            let [da, _] = tm_platform::query_file_version_info(&a.path);
+            let [db, _] = tm_platform::query_file_version_info(&b.path);
+            tablekit::cmp_ignore_case(&da, &db)
+        }
+        SortColumn::Company => {
+            let [_, ca] = tm_platform::query_file_version_info(&a.path);
+            let [_, cb] = tm_platform::query_file_version_info(&b.path);
+            tablekit::cmp_ignore_case(&ca, &cb)
+        }
         SortColumn::Path => tablekit::cmp_ignore_case(&a.path, &b.path),
         // Evidence-derived columns are ordered by `compare_rows`.
         SortColumn::Threads
@@ -770,9 +786,14 @@ fn visible_modules(
 }
 
 fn module_matches_filter(module: &ProcessModule, needle: &str) -> bool {
-    needle.is_empty()
+    if needle.is_empty()
         || module.name.to_ascii_lowercase().contains(needle)
         || module.path.to_ascii_lowercase().contains(needle)
+    {
+        return true;
+    }
+    let [desc, company] = tm_platform::query_file_version_info(&module.path);
+    desc.to_ascii_lowercase().contains(needle) || company.to_ascii_lowercase().contains(needle)
 }
 
 fn sample_age(app: &TaskManApp, sampled_at: Instant, floor: Duration) -> (String, bool) {
@@ -1059,6 +1080,8 @@ pub fn show(
                 TmColumn::text("activity", i18n::tr(K::ColOriginThreadActivity), 190.0),
                 TmColumn::num("code_samples", i18n::tr(K::ColCodeSamples), 110.0),
                 TmColumn::num("sample_share", i18n::tr(K::ColSampleShare), 115.0),
+                TmColumn::text("description", i18n::tr(K::ColDescription), 220.0),
+                TmColumn::text("company", i18n::tr(K::ColPublisher), 180.0),
                 TmColumn::text("path", i18n::tr(K::ColPath), 360.0),
             ];
             let mut table = app
@@ -1163,7 +1186,10 @@ pub fn show(
                             })
                             .unwrap_or_else(|| "—".to_string());
                         inspector::num_cell(ui, table, rect, 6, &share, pal, false);
-                        let path_truncated = table.text_cell(ui, rect, 7, &module.path, pal, false);
+                        let [desc, company] = tm_platform::query_file_version_info(&module.path);
+                        let desc_truncated = table.text_cell(ui, rect, 7, &desc, pal, false);
+                        let company_truncated = table.text_cell(ui, rect, 8, &company, pal, false);
+                        let path_truncated = table.text_cell(ui, rect, 9, &module.path, pal, false);
                         // A clipped cell cannot show its content; the full
                         // value becomes the row tooltip (before the context
                         // menu attaches). The thread-derived cells explain
@@ -1206,6 +1232,10 @@ pub fn show(
                             } else {
                                 response.on_hover_text(i18n::tr(K::SampleShareTip))
                             }
+                        } else if desc_truncated && over(7) {
+                            response.on_hover_text(desc.as_str())
+                        } else if company_truncated && over(8) {
+                            response.on_hover_text(company.as_str())
                         } else if path_truncated {
                             response.on_hover_text(module.path.as_str())
                         } else if name_truncated {
