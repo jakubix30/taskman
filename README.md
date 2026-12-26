@@ -1,4 +1,12 @@
-# TRusty Task Man
+# TRusty Task Man (Fork Edition — `jakubix30/taskman`)
+
+> This branch (`fork-main`) extends upstream
+> [`aufkrawall/taskman`](https://github.com/aufkrawall/taskman) with a broader
+> **driverless Windows power-user toolkit** (CPU/Disk temperatures, NVMe
+> S.M.A.R.T. table, CrystalDiskMark-style disk speed benchmark, H2testw-style
+> USB/disk capacity test, and more). Upstream intentionally stays strictly
+> observation-only — see **[FORK.md](FORK.md)** for our fork policy and the
+> full list of additions.
 
 A faithful, native-feeling Windows Task Manager reimplementation in Rust —
 down to ClearType text rendering and a software renderer that needs no GPU
@@ -26,6 +34,20 @@ per-engine GPU views.
 User name column is redacted in this capture.
 
 ![TRusty Task Man Details tab](docs/screenshots/details.png)
+
+### Fork additions (`fork-main`)
+
+See **[FORK.md](FORK.md)** for full details and our fork policy.
+
+**CPU & Disk temperatures (driverless, no admin required on NVMe)**
+
+![CPU ACPI temperature](docs/screenshots/fork-cpu-temp.png)
+![Disk temperatures on sidebar](docs/screenshots/fork-disk-temps.png)
+
+**Disk speed benchmark (CrystalDiskMark-style)** & **Disk capacity test (H2testw-style)**
+
+![Disk speed benchmark](docs/screenshots/fork-disk-benchmark.png)
+![Disk capacity test](docs/screenshots/fork-disk-verify.png)
 
 ## Support
 
