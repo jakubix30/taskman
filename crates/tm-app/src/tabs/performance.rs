@@ -597,9 +597,13 @@ fn build_resource_list_from(snap: &tm_core::model::Snapshot) -> Vec<ResourceEntr
         title: "CPU".into(),
         subtitle: String::new(),
         value_line: format!(
-            "{}  {}",
+            "{}  {}{}",
             cpu_util_text(&snap.cpu),
-            format::format_freq_ghz(snap.cpu.freq_mhz)
+            format::format_freq_ghz(snap.cpu.freq_mhz),
+            snap.cpu
+                .temperature_c
+                .map(|t| format!("  ({t:.0} °C)"))
+                .unwrap_or_default()
         ),
     });
 
@@ -1850,6 +1854,15 @@ fn cpu_page(app: &mut TaskManApp, ui: &mut egui::Ui, pal: &Palette) {
                         &format::format_freq_ghz(snap.cpu.freq_mhz),
                         w + 30.0,
                     );
+                    if let Some(t) = snap.cpu.temperature_c {
+                        big_stat(
+                            ui,
+                            pal,
+                            i18n::tr(K::StatTemperature),
+                            &format!("{t:.0} °C"),
+                            w,
+                        );
+                    }
                 });
                 ui.horizontal_top(|ui| {
                     med_stat(
@@ -2540,14 +2553,18 @@ fn disk_page(app: &mut TaskManApp, ui: &mut egui::Ui, pal: &Palette, entry: &Res
         },
         |ui| {
             ui.vertical(|ui| {
-                if disk.avg_resp_ms > 0.0 {
-                    kv_row(
-                        ui,
-                        pal,
-                        i18n::tr(K::KvAvgResponse),
-                        &format!("{:.1} ms", disk.avg_resp_ms),
-                    );
-                }
+                kv_row(
+                    ui,
+                    pal,
+                    i18n::tr(K::KvAvgResponse),
+                    &if disk.avg_resp_ms > 0.0 {
+                        format!("{:.1} ms", disk.avg_resp_ms)
+                    } else if disk.active_pct.is_some() {
+                        "0.0 ms".into()
+                    } else {
+                        "\u{2014}".into()
+                    },
+                );
                 if !disk.media.label().is_empty() {
                     kv_row(ui, pal, i18n::tr(K::KvDiskType), disk.media.label());
                 }
@@ -2776,7 +2793,523 @@ fn disk_page(app: &mut TaskManApp, ui: &mut egui::Ui, pal: &Palette, entry: &Res
     for chart in &chart_menus {
         time_window_context_menu(app, chart);
     }
+    ui.add_space(10.0);
+    draw_disk_benchmark_panel(ui, pal, &disk.mount);
+    draw_disk_verify_panel(ui, pal, &disk.mount);
     ui.add_space(16.0);
+}
+
+#[derive(Clone)]
+struct DiskBenchUiState {
+    open: bool,
+    passes: u32,
+    size_mib: u32,
+    unit_iops: bool,
+    control: Option<tm_platform::bench::DiskBenchControl>,
+    last_snapshot: tm_platform::bench::BenchProgress,
+    start_error: Option<String>,
+}
+
+impl Default for DiskBenchUiState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            passes: 2,
+            size_mib: 64,
+            unit_iops: false,
+            control: None,
+            last_snapshot: tm_platform::bench::BenchProgress::default(),
+            start_error: None,
+        }
+    }
+}
+
+fn flat_icon_button(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    icon: crate::icons::Icon,
+    label: &str,
+) -> bool {
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), pal.text);
+    let w = 28.0 + galley.size().x + 8.0;
+    let h = 28.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    if resp.hovered() || resp.has_focus() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(4), pal.card_bg_hover);
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::vec2(16.0, 16.0),
+    );
+    crate::icons::draw(ui, icon, icon_rect, pal.text);
+    ui.painter().text(
+        egui::pos2(rect.left() + 28.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        pal.text,
+    );
+    resp.clicked()
+}
+
+fn draw_disk_benchmark_panel(ui: &mut egui::Ui, pal: &Palette, mount: &str) {
+    use tm_platform::bench::{BenchConfig, BenchRowId, start_disk_benchmark};
+
+    let state_id = ui.make_persistent_id(("disk-bench-ui", mount));
+    let mut st: DiskBenchUiState = ui
+        .ctx()
+        .data(|d| d.get_temp::<DiskBenchUiState>(state_id))
+        .unwrap_or_default();
+
+    if let Some(ctrl) = &st.control {
+        let snap = ctrl.poll();
+        let running = snap.running;
+        st.last_snapshot = snap;
+        if running {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(120));
+        } else {
+            st.control = None;
+        }
+    }
+
+    let running = st.control.is_some();
+    let toggle_label = if st.open {
+        "Hide disk speed benchmark"
+    } else {
+        "Disk speed benchmark"
+    };
+    if flat_icon_button(ui, pal, crate::icons::Icon::Performance, toggle_label) {
+        st.open = !st.open;
+    }
+
+    if st.open {
+        ui.add_space(6.0);
+        egui::Frame::group(ui.style())
+            .fill(pal.card_bg)
+            .stroke(egui::Stroke::new(1.0, pal.stroke))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                egui::Grid::new(("disk-bench-controls", mount))
+                    .num_columns(2)
+                    .spacing([16.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new("Passes").color(pal.text_dim));
+                        ui.add_enabled_ui(!running, |ui| {
+                            egui::ComboBox::from_id_salt(("bench-passes", mount))
+                                .width(110.0)
+                                .selected_text(format!("{}", st.passes))
+                                .show_ui(ui, |ui| {
+                                    for p in [1u32, 2, 3, 5] {
+                                        ui.selectable_value(&mut st.passes, p, format!("{p}"));
+                                    }
+                                });
+                        });
+                        ui.end_row();
+
+                        ui.label(egui::RichText::new("Size").color(pal.text_dim));
+                        ui.add_enabled_ui(!running, |ui| {
+                            egui::ComboBox::from_id_salt(("bench-size", mount))
+                                .width(110.0)
+                                .selected_text(if st.size_mib >= 1024 {
+                                    format!("{} GiB", st.size_mib / 1024)
+                                } else {
+                                    format!("{} MiB", st.size_mib)
+                                })
+                                .show_ui(ui, |ui| {
+                                    for s in [64u32, 128, 256, 512, 1024] {
+                                        let lbl = if s >= 1024 {
+                                            format!("{} GiB", s / 1024)
+                                        } else {
+                                            format!("{s} MiB")
+                                        };
+                                        ui.selectable_value(&mut st.size_mib, s, lbl);
+                                    }
+                                });
+                        });
+                        ui.end_row();
+
+                        ui.label(egui::RichText::new("Unit").color(pal.text_dim));
+                        ui.add_enabled_ui(!running, |ui| {
+                            egui::ComboBox::from_id_salt(("bench-unit", mount))
+                                .width(110.0)
+                                .selected_text(if st.unit_iops { "IOPS" } else { "MB/s" })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut st.unit_iops, false, "MB/s");
+                                    ui.selectable_value(&mut st.unit_iops, true, "IOPS");
+                                });
+                        });
+                        ui.end_row();
+                    });
+
+                ui.add_space(6.0);
+                let btn_text = if running { "Cancel" } else { "Run" };
+                let btn = egui::Button::new(egui::RichText::new(btn_text).strong().size(13.0));
+                if ui.add_sized([88.0, 26.0], btn).clicked() {
+                    if let Some(ctrl) = &st.control {
+                        ctrl.cancel();
+                    } else {
+                        st.start_error = None;
+                        st.last_snapshot = tm_platform::bench::BenchProgress::default();
+                        match start_disk_benchmark(BenchConfig {
+                            target_dir: std::path::PathBuf::from(mount),
+                            size_mib: st.size_mib,
+                            passes: st.passes,
+                        }) {
+                            Ok(ctrl) => st.control = Some(ctrl),
+                            Err(err) => st.start_error = Some(err),
+                        }
+                    }
+                }
+
+                ui.add_space(6.0);
+                let unit_hdr = if st.unit_iops { "IOPS" } else { "MB/s" };
+                let fmt_val = |mbps: Option<f64>, iops: Option<f64>| -> String {
+                    let val = if st.unit_iops { iops } else { mbps };
+                    val.map_or_else(|| "0.00".into(), |v| format!("{v:.2}"))
+                };
+
+                egui::Grid::new(("disk-bench-grid", mount))
+                    .striped(true)
+                    .spacing([28.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new("Profile").strong().color(pal.text_dim));
+                        ui.label(
+                            egui::RichText::new(format!("Read ({unit_hdr})"))
+                                .strong()
+                                .color(pal.text_dim),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("Write ({unit_hdr})"))
+                                .strong()
+                                .color(pal.text_dim),
+                        );
+                        ui.end_row();
+                        for (i, row_id) in BenchRowId::ALL.iter().enumerate() {
+                            let r = st.last_snapshot.rows[i];
+                            ui.label(egui::RichText::new(row_id.label()).strong());
+                            ui.label(
+                                egui::RichText::new(fmt_val(r.read_mbps, r.read_iops))
+                                    .monospace()
+                                    .size(15.0),
+                            );
+                            ui.label(
+                                egui::RichText::new(fmt_val(r.write_mbps, r.write_iops))
+                                    .monospace()
+                                    .size(15.0),
+                            );
+                            ui.end_row();
+                        }
+                    });
+
+                ui.add_space(6.0);
+                ui.add(
+                    egui::ProgressBar::new(st.last_snapshot.progress)
+                        .desired_width(292.0)
+                        .show_percentage(),
+                );
+                let status_text = if st.last_snapshot.status.is_empty() {
+                    "Ready"
+                } else {
+                    st.last_snapshot.status.as_str()
+                };
+                ui.label(
+                    egui::RichText::new(status_text)
+                        .size(11.0)
+                        .color(pal.text_dim),
+                );
+                if let Some(err) = st.start_error.as_ref().or(st.last_snapshot.error.as_ref()) {
+                    ui.label(egui::RichText::new(err).size(11.5).color(pal.heat_high));
+                }
+            });
+    }
+
+    ui.ctx().data_mut(|d| d.insert_temp(state_id, st));
+}
+
+#[derive(Clone)]
+struct DiskVerifyUiState {
+    open: bool,
+    all_space: bool,
+    limit_mib_text: String,
+    endless_verify: bool,
+    control: Option<tm_platform::verify::DiskVerifyControl>,
+    last_snapshot: tm_platform::verify::VerifyProgress,
+    action_msg: Option<String>,
+}
+
+impl Default for DiskVerifyUiState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            all_space: false,
+            limit_mib_text: "64".into(),
+            endless_verify: false,
+            control: None,
+            last_snapshot: tm_platform::verify::VerifyProgress::default(),
+            action_msg: None,
+        }
+    }
+}
+
+fn flat_verify_icon_button(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    icon: crate::icons::Icon,
+    label: &str,
+) -> bool {
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), pal.text);
+    let w = 28.0 + galley.size().x + 8.0;
+    let h = 28.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    if resp.hovered() || resp.has_focus() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(4), pal.card_bg_hover);
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::vec2(16.0, 16.0),
+    );
+    crate::icons::draw(ui, icon, icon_rect, pal.text);
+    ui.painter().text(
+        egui::pos2(rect.left() + 28.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        pal.text,
+    );
+    resp.clicked()
+}
+
+fn draw_disk_verify_panel(ui: &mut egui::Ui, pal: &Palette, mount: &str) {
+    use tm_platform::verify::{
+        VerifyConfig, VerifyMode, available_free_bytes, delete_test_files, existing_test_bytes,
+        start_disk_verify,
+    };
+
+    let state_id = ui.make_persistent_id(("disk-verify-ui", mount));
+    let mut st: DiskVerifyUiState = ui
+        .ctx()
+        .data(|d| d.get_temp::<DiskVerifyUiState>(state_id))
+        .unwrap_or_default();
+
+    if let Some(ctrl) = &st.control {
+        let snap = ctrl.poll();
+        let running = snap.running;
+        st.last_snapshot = snap;
+        if running {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(120));
+        } else {
+            st.control = None;
+        }
+    }
+
+    let running = st.control.is_some();
+    let toggle_label = if st.open {
+        "Hide disk capacity test"
+    } else {
+        "Disk capacity test"
+    };
+    if flat_verify_icon_button(ui, pal, crate::icons::Icon::Disk, toggle_label) {
+        st.open = !st.open;
+    }
+
+    if st.open {
+        let target_path = std::path::PathBuf::from(mount);
+        let existing_bytes = existing_test_bytes(&target_path);
+        let free_mib = available_free_bytes(&target_path)
+            .map(|b| b.saturating_sub(64 * 1024 * 1024) / (1024 * 1024));
+
+        ui.add_space(6.0);
+        egui::Frame::group(ui.style())
+            .fill(pal.card_bg)
+            .stroke(egui::Stroke::new(1.0, pal.stroke))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_max_width(340.0);
+                ui.add_enabled_ui(!running, |ui| {
+                    let all_label = match free_mib {
+                        Some(mib) => format!("All available space ({mib} MiB)"),
+                        None => "All available space".into(),
+                    };
+                    ui.radio_value(&mut st.all_space, true, all_label);
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut st.all_space, false, "Only");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut st.limit_mib_text).desired_width(64.0),
+                        );
+                        ui.label("MiB");
+                    });
+                    ui.checkbox(&mut st.endless_verify, "Endless verify");
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if running {
+                        if ui
+                            .add_sized([100.0, 26.0], egui::Button::new("Cancel"))
+                            .clicked()
+                            && let Some(ctrl) = &st.control
+                        {
+                            ctrl.cancel();
+                        }
+                    } else {
+                        if ui
+                            .add_sized([112.0, 26.0], egui::Button::new("Write + Verify"))
+                            .clicked()
+                        {
+                            st.action_msg = None;
+                            let limit = if st.all_space {
+                                Ok(None)
+                            } else {
+                                st.limit_mib_text
+                                    .trim()
+                                    .parse::<u64>()
+                                    .ok()
+                                    .filter(|&v| v > 0)
+                                    .map(Some)
+                                    .ok_or_else(|| "Enter a valid size in MiB (> 0).".to_string())
+                            };
+                            match limit {
+                                Ok(limit_mib) => {
+                                    st.last_snapshot =
+                                        tm_platform::verify::VerifyProgress::default();
+                                    match start_disk_verify(VerifyConfig {
+                                        target_dir: target_path.clone(),
+                                        mode: VerifyMode::WriteAndVerify,
+                                        limit_mib,
+                                        endless_verify: st.endless_verify,
+                                    }) {
+                                        Ok(ctrl) => st.control = Some(ctrl),
+                                        Err(e) => st.action_msg = Some(e),
+                                    }
+                                }
+                                Err(e) => st.action_msg = Some(e),
+                            }
+                        }
+
+                        if ui
+                            .add_enabled(
+                                existing_bytes > 0,
+                                egui::Button::new("Verify").min_size(egui::vec2(76.0, 26.0)),
+                            )
+                            .clicked()
+                        {
+                            st.action_msg = None;
+                            st.last_snapshot = tm_platform::verify::VerifyProgress::default();
+                            match start_disk_verify(VerifyConfig {
+                                target_dir: target_path.clone(),
+                                mode: VerifyMode::VerifyOnly,
+                                limit_mib: None,
+                                endless_verify: st.endless_verify,
+                            }) {
+                                Ok(ctrl) => st.control = Some(ctrl),
+                                Err(e) => st.action_msg = Some(e),
+                            }
+                        }
+
+                        if existing_bytes > 0
+                            && ui
+                                .add_sized([116.0, 26.0], egui::Button::new("Delete test files"))
+                                .clicked()
+                        {
+                            match delete_test_files(&target_path) {
+                                Ok(n) => {
+                                    st.last_snapshot =
+                                        tm_platform::verify::VerifyProgress::default();
+                                    st.action_msg = Some(format!("Removed {n} test file(s)."));
+                                }
+                                Err(e) => st.action_msg = Some(e),
+                            }
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.add(
+                    egui::ProgressBar::new(st.last_snapshot.progress)
+                        .desired_width(310.0)
+                        .show_percentage(),
+                );
+                let (status_text, status_color) = if let Some(err) = &st.last_snapshot.error {
+                    (err.clone(), pal.heat_high)
+                } else if let Some(msg) = &st.action_msg {
+                    (msg.clone(), pal.text_dim)
+                } else if !st.last_snapshot.status.is_empty() {
+                    (st.last_snapshot.status.clone(), pal.text_dim)
+                } else if existing_bytes > 0 && !running {
+                    (
+                        format!(
+                            "Existing test data: {:.1} MiB",
+                            existing_bytes as f64 / (1024.0 * 1024.0)
+                        ),
+                        pal.text_dim,
+                    )
+                } else {
+                    ("Ready".into(), pal.text_dim)
+                };
+                ui.label(
+                    egui::RichText::new(status_text)
+                        .size(11.0)
+                        .color(status_color),
+                );
+
+                ui.add_space(4.0);
+                kv_row(
+                    ui,
+                    pal,
+                    "Verified OK",
+                    &if st.last_snapshot.verified_ok_bytes > 0
+                        || st.last_snapshot.corrupted_bytes > 0
+                    {
+                        format::format_bytes_loc(st.last_snapshot.verified_ok_bytes)
+                    } else {
+                        "\u{2014}".into()
+                    },
+                );
+                kv_row(
+                    ui,
+                    pal,
+                    "Corrupted",
+                    &if st.last_snapshot.verified_ok_bytes > 0
+                        || st.last_snapshot.corrupted_bytes > 0
+                    {
+                        format::format_bytes_loc(st.last_snapshot.corrupted_bytes)
+                    } else {
+                        "\u{2014}".into()
+                    },
+                );
+                kv_row(
+                    ui,
+                    pal,
+                    "Write speed",
+                    &st.last_snapshot
+                        .write_mbps
+                        .map_or_else(|| "\u{2014}".into(), |w| format!("{w:.1} MB/s")),
+                );
+                kv_row(
+                    ui,
+                    pal,
+                    "Read speed",
+                    &st.last_snapshot
+                        .read_mbps
+                        .map_or_else(|| "\u{2014}".into(), |r| format!("{r:.1} MB/s")),
+                );
+                if let Some(off) = st.last_snapshot.first_error_offset {
+                    kv_row(ui, pal, "First error offset", &format!("0x{off:X}"));
+                }
+            });
+    }
+
+    ui.ctx().data_mut(|d| d.insert_temp(state_id, st));
 }
 
 // ---------------------------------------------------------------- Network page

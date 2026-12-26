@@ -5,6 +5,7 @@ mod autostart;
 pub mod core_service;
 mod cpu_info;
 pub(crate) mod cpu_load;
+pub(crate) mod disk_bench;
 mod disk_etw;
 mod drivers;
 mod etw;
@@ -24,6 +25,7 @@ mod net_etw;
 mod net_info;
 mod package;
 mod storage_temp;
+mod thermal;
 
 /// Test-only handles into the ETW network trace, so integration tests can
 /// tell "no events" apart from "pruned away" without exposing the module.

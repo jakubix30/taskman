@@ -6,6 +6,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod actions;
+pub mod bench;
 /// Linux core-service wire protocol, protected manifest and peer policy.
 /// Platform-neutral on purpose so its tests run on every host.
 pub mod linux_core_service;
@@ -26,6 +27,7 @@ pub mod linux_sensors;
 pub mod linux_telemetry;
 /// SMBIOS Type 16/17 RAM hardware parser shared across Windows and Linux.
 pub mod smbios;
+pub mod verify;
 /// Freedesktop icon-theme lookup, shared by the Unix backends. Platform-
 /// neutral on purpose so its tests run on every host.
 pub mod xdg_icons;
