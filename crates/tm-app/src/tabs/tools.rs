@@ -158,41 +158,60 @@ fn draw_tool_card(
     st: &mut ToolsUiState,
     trigger: &mut Option<RepairToolId>,
 ) {
-    let avail = (ui.available_width() - 16.0).max(320.0);
+    // Reserve symmetric outer padding (16 px left + 16 px right) and frame
+    // inner margin (12 px * 2) so cards always fit at any DPI/window width.
+    let card_w = (ui.available_width() - 32.0).max(280.0);
+    let inner_w = (card_w - 24.0).max(240.0);
     egui::Frame::group(ui.style())
         .fill(pal.card_bg)
         .stroke(egui::Stroke::new(1.0, pal.stroke))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
-            ui.set_min_width(avail);
+            ui.set_width(inner_w);
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(card.title).strong().size(13.5));
-                        if card.needs_admin {
-                            ui.label(
-                                egui::RichText::new("Admin")
+                // Reserve the action column width explicitly so long
+                // descriptions wrap cleanly instead of pushing `Run` out.
+                let confirming = st.pending_confirm == Some(card.id);
+                let action_w = if confirming { 148.0 } else { 76.0 };
+                let text_w = (ui.available_width() - action_w - 8.0).max(140.0);
+
+                ui.allocate_ui_with_layout(
+                    egui::vec2(text_w, 0.0),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_max_width(text_w);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(card.title).strong().size(13.5));
+                            if card.needs_admin {
+                                ui.label(
+                                    egui::RichText::new("Admin")
+                                        .size(10.5)
+                                        .color(pal.warn_orange),
+                                );
+                            }
+                        });
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(card.desc)
+                                    .size(12.0)
+                                    .color(pal.text_dim),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(card.detail)
                                     .size(10.5)
-                                    .color(pal.warn_orange),
-                            );
-                        }
-                    });
-                    ui.add_space(2.0);
-                    ui.label(
-                        egui::RichText::new(card.desc)
-                            .size(12.0)
-                            .color(pal.text_dim),
-                    );
-                    ui.label(
-                        egui::RichText::new(card.detail)
-                            .size(10.5)
-                            .monospace()
-                            .color(pal.text_dim.gamma_multiply(0.8)),
-                    );
-                });
+                                    .monospace()
+                                    .color(pal.text_dim.gamma_multiply(0.8)),
+                            )
+                            .wrap(),
+                        );
+                    },
+                );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let confirming = st.pending_confirm == Some(card.id);
                     if confirming {
                         if ui.button("Cancel").clicked() {
                             st.pending_confirm = None;
@@ -214,7 +233,10 @@ fn draw_tool_card(
                 && let Some(msg) = card.confirm_msg
             {
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(msg).size(11.5).color(pal.warn_orange));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(msg).size(11.5).color(pal.warn_orange))
+                        .wrap(),
+                );
             }
         });
 }
