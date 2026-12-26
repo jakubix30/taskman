@@ -29,6 +29,7 @@ use crate::app::{ProcessIdentity, TaskManApp};
 use crate::search;
 use crate::tabs::inspector::{self, Poll};
 use crate::theme;
+use crate::widgets::menu;
 use crate::widgets::tablekit::{self, TmColumn};
 
 /// How long a thread must be watched without any sign of running before it
@@ -355,6 +356,7 @@ pub struct State {
     filter: String,
     /// A new snapshot replaced the rows since the table last drew them.
     fresh: bool,
+    target: Option<ProcessIdentity>,
 }
 
 impl State {
@@ -378,6 +380,7 @@ impl State {
             hide_idle: false,
             filter: String::new(),
             fresh: false,
+            target: None,
         }
     }
 
@@ -423,6 +426,7 @@ pub enum ThreadEvidence<'a> {
 
 /// Keep the list current while a page that reads it is on screen.
 pub fn tick(state: &mut State, app: &TaskManApp, ctx: &egui::Context, identity: &ProcessIdentity) {
+    state.target = Some(identity.clone());
     if let Some(result) = state.poll.take() {
         match result {
             Ok((snapshot, taken)) => {
@@ -952,9 +956,97 @@ pub fn show(
                 if response.clicked() || response.secondary_clicked() {
                     clicked_tid = Some(thread.tid);
                 }
+                #[cfg(target_os = "windows")]
+                if let Some(target) = state.target.as_ref() {
+                    let tid = thread.tid;
+                    let target_pid = target.pid;
+                    let target_epoch = target.start_epoch_s;
+                    let actions_menu = app.actions.clone();
+                    let stack_state_id =
+                        ui.make_persistent_id(("thread-callstack-win", target_pid));
+                    menu::context_menu(&response, |ui| {
+                        if menu::item(ui, "Call stack…").clicked() {
+                            let res = std::sync::Arc::new(std::sync::Mutex::new(None));
+                            let res_bg = res.clone();
+                            let actions_bg = actions_menu.clone();
+                            let wake = ui.ctx().clone();
+                            let _ = std::thread::Builder::new()
+                                .name("tm-callstack".into())
+                                .spawn(move || {
+                                    let out = actions_bg
+                                        .thread_call_stack(target_pid, target_epoch, tid)
+                                        .map_err(|e| e.to_string());
+                                    *tm_core::sync::lock(&res_bg) = Some(out);
+                                    wake.request_repaint();
+                                });
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(stack_state_id, CallStackDialog { tid, result: res });
+                            });
+                            ui.close();
+                        }
+                        menu::separator(ui);
+                        if menu::item(ui, "Suspend").clicked() {
+                            let a = actions_menu.clone();
+                            app.run_action(
+                                ui.ctx(),
+                                move || format!("Suspended thread {tid}"),
+                                move || {
+                                    a.control_thread(
+                                        target_pid,
+                                        target_epoch,
+                                        tid,
+                                        tm_platform::actions::ThreadAction::Suspend,
+                                    )
+                                },
+                            );
+                            ui.close();
+                        }
+                        if menu::item(ui, "Resume").clicked() {
+                            let a = actions_menu.clone();
+                            app.run_action(
+                                ui.ctx(),
+                                move || format!("Resumed thread {tid}"),
+                                move || {
+                                    a.control_thread(
+                                        target_pid,
+                                        target_epoch,
+                                        tid,
+                                        tm_platform::actions::ThreadAction::Resume,
+                                    )
+                                },
+                            );
+                            ui.close();
+                        }
+                        if menu::item(ui, "Terminate").clicked() {
+                            let a = actions_menu.clone();
+                            app.run_action(
+                                ui.ctx(),
+                                move || format!("Terminated thread {tid}"),
+                                move || {
+                                    a.control_thread(
+                                        target_pid,
+                                        target_epoch,
+                                        tid,
+                                        tm_platform::actions::ThreadAction::Terminate,
+                                    )
+                                },
+                            );
+                            ui.close();
+                        }
+                        menu::separator(ui);
+                        if menu::item(ui, "Copy TID").clicked() {
+                            ui.ctx().copy_text(tid.to_string());
+                            ui.close();
+                        }
+                    });
+                }
             }
         },
     );
+    #[cfg(target_os = "windows")]
+    if let Some(target) = state.target.as_ref() {
+        draw_callstack_dialog(ui, pal, target.pid);
+    }
     if let Some(tid) = clicked_tid {
         state.selected = Some(tid);
     }
@@ -969,6 +1061,107 @@ pub fn show(
         app.persist_sort(TABLE_ID, state.sort.id(), state.ascending);
     }
     app.persist_table(&table);
+}
+
+#[cfg(target_os = "windows")]
+type CallStackResult = std::sync::Arc<
+    std::sync::Mutex<Option<Result<Vec<tm_platform::actions::ThreadStackFrame>, String>>>,
+>;
+
+#[cfg(target_os = "windows")]
+#[derive(Clone)]
+struct CallStackDialog {
+    tid: u32,
+    result: CallStackResult,
+}
+
+#[cfg(target_os = "windows")]
+fn draw_callstack_dialog(ui: &egui::Ui, pal: &theme::Palette, pid: u32) {
+    let state_id = ui.make_persistent_id(("thread-callstack-win", pid));
+    let Some(dlg) = ui.ctx().data(|d| d.get_temp::<CallStackDialog>(state_id)) else {
+        return;
+    };
+    let mut open = true;
+    egui::Window::new(format!("Call stack — TID {}", dlg.tid))
+        .id(egui::Id::unique(("callstack-dialog", pid)))
+        .open(&mut open)
+        .default_size([700.0, 420.0])
+        .resizable(true)
+        .show(ui.ctx(), |ui| {
+            let guard = tm_core::sync::lock(&dlg.result);
+            match guard.as_ref() {
+                None => {
+                    ui.label("Resolving call stack via dbghelp.dll…");
+                }
+                Some(Err(err)) => {
+                    ui.label(egui::RichText::new(err).color(pal.heat_high));
+                }
+                Some(Ok(frames)) if frames.is_empty() => {
+                    ui.label(egui::RichText::new("No stack frames captured.").color(pal.text_dim));
+                }
+                Some(Ok(frames)) => {
+                    if ui.button("Copy all").clicked() {
+                        let text = frames
+                            .iter()
+                            .map(|f| {
+                                let sym = if f.symbol.is_empty() {
+                                    format!("0x{:X}", f.ip)
+                                } else if f.displacement > 0 {
+                                    format!("{}+0x{:X}", f.symbol, f.displacement)
+                                } else {
+                                    f.symbol.clone()
+                                };
+                                format!("#{:02}  {}!{}  (0x{:X})", f.index, f.module, sym, f.ip)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        ui.ctx().copy_text(text);
+                    }
+                    ui.add_space(4.0);
+                    egui::ScrollArea::both().show(ui, |ui| {
+                        egui::Grid::new("callstack-frames-grid")
+                            .striped(true)
+                            .spacing([14.0, 3.0])
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new("#").strong().color(pal.text_dim));
+                                ui.label(
+                                    egui::RichText::new("Module").strong().color(pal.text_dim),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Symbol").strong().color(pal.text_dim),
+                                );
+                                ui.label(egui::RichText::new("IP").strong().color(pal.text_dim));
+                                ui.end_row();
+                                for f in frames {
+                                    ui.label(
+                                        egui::RichText::new(format!("{:02}", f.index))
+                                            .monospace()
+                                            .color(pal.text_dim),
+                                    );
+                                    ui.label(egui::RichText::new(&f.module).monospace());
+                                    let sym = if f.symbol.is_empty() {
+                                        "—".into()
+                                    } else if f.displacement > 0 {
+                                        format!("{}+0x{:X}", f.symbol, f.displacement)
+                                    } else {
+                                        f.symbol.clone()
+                                    };
+                                    ui.label(egui::RichText::new(sym).monospace());
+                                    ui.label(
+                                        egui::RichText::new(format!("0x{:016X}", f.ip))
+                                            .monospace()
+                                            .color(pal.text_dim),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    });
+                }
+            }
+        });
+    if !open {
+        ui.ctx().data_mut(|d| d.remove::<CallStackDialog>(state_id));
+    }
 }
 
 #[cfg(test)]

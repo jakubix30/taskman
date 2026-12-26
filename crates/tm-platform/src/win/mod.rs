@@ -2,6 +2,7 @@
 
 mod aligned;
 mod autostart;
+mod callstack;
 pub mod core_service;
 mod cpu_info;
 pub(crate) mod cpu_load;
@@ -708,6 +709,23 @@ impl PlatformActions for WinActions {
         remote: std::net::SocketAddr,
     ) -> Result<()> {
         process_connections::close_tcp_connection(local, remote)
+    }
+    fn thread_call_stack(
+        &self,
+        pid: u32,
+        expected_start_epoch_s: Option<i64>,
+        tid: u32,
+    ) -> Result<Vec<crate::actions::ThreadStackFrame>> {
+        callstack::resolve_thread_callstack(pid, expected_start_epoch_s, tid)
+    }
+    fn control_thread(
+        &self,
+        pid: u32,
+        expected_start_epoch_s: Option<i64>,
+        tid: u32,
+        action: crate::actions::ThreadAction,
+    ) -> Result<()> {
+        callstack::control_thread(pid, expected_start_epoch_s, tid, action)
     }
     fn suspend_process_checked(
         &self,

@@ -379,6 +379,25 @@ pub struct SystemConnection {
     pub state: Option<TcpState>,
 }
 
+/// Action to apply to one OS thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadAction {
+    Suspend,
+    Resume,
+    Terminate,
+}
+
+/// One resolved frame from a thread's call stack (`dbghelp.dll`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadStackFrame {
+    pub index: usize,
+    pub ip: u64,
+    pub sp: u64,
+    pub module: String,
+    pub symbol: String,
+    pub displacement: u64,
+}
+
 /// Digital signature classification for a loaded kernel driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DriverSignatureStatus {
@@ -757,6 +776,23 @@ pub trait PlatformActions: Send + Sync {
         _remote: std::net::SocketAddr,
     ) -> Result<()> {
         Err(tm_core::TmError::Unsupported("close tcp connection"))
+    }
+    fn thread_call_stack(
+        &self,
+        _pid: u32,
+        _expected_start_epoch_s: Option<i64>,
+        _tid: u32,
+    ) -> Result<Vec<ThreadStackFrame>> {
+        Err(tm_core::TmError::Unsupported("thread call stack"))
+    }
+    fn control_thread(
+        &self,
+        _pid: u32,
+        _expected_start_epoch_s: Option<i64>,
+        _tid: u32,
+        _action: ThreadAction,
+    ) -> Result<()> {
+        Err(tm_core::TmError::Unsupported("thread control"))
     }
     fn set_uac_virtualization_checked(
         &self,

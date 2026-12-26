@@ -1239,6 +1239,27 @@ impl PlatformActions for BrokeredActions {
         self.local.close_tcp_connection(local, remote)
     }
 
+    fn thread_call_stack(
+        &self,
+        pid: u32,
+        expected_start_epoch_s: Option<i64>,
+        tid: u32,
+    ) -> Result<Vec<crate::actions::ThreadStackFrame>> {
+        self.local
+            .thread_call_stack(pid, expected_start_epoch_s, tid)
+    }
+
+    fn control_thread(
+        &self,
+        pid: u32,
+        expected_start_epoch_s: Option<i64>,
+        tid: u32,
+        action: crate::actions::ThreadAction,
+    ) -> Result<()> {
+        self.local
+            .control_thread(pid, expected_start_epoch_s, tid, action)
+    }
+
     fn suspend_process_checked(
         &self,
         pid: u32,
