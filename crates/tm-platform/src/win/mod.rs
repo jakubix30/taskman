@@ -696,6 +696,19 @@ impl PlatformActions for WinActions {
     fn empty_working_set(&self, pid: u32, expected_start_epoch_s: Option<i64>) -> Result<()> {
         process_ops::empty_working_set(pid, expected_start_epoch_s)
     }
+    fn supports_system_connections(&self) -> bool {
+        true
+    }
+    fn list_system_connections(&self) -> Result<Vec<crate::actions::SystemConnection>> {
+        process_connections::list_system_connections()
+    }
+    fn close_tcp_connection(
+        &self,
+        local: std::net::SocketAddr,
+        remote: std::net::SocketAddr,
+    ) -> Result<()> {
+        process_connections::close_tcp_connection(local, remote)
+    }
     fn suspend_process_checked(
         &self,
         pid: u32,

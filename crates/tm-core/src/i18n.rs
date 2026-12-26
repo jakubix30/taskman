@@ -1517,6 +1517,18 @@ keys! {
     SmartColRawHex => ["Rohwert (Hex)", "Raw (Hex)"],
     SmartColDecimal => ["Dezimal", "Decimal"],
     TabTools => ["Werkzeuge", "Tools"],
+    TabConnections => ["Verbindungen", "Connections"],
+    ColProcess => ["Prozess", "Process"],
+    ColLocalEndpoint => ["Lokaler Endpunkt", "Local endpoint"],
+    ColRemoteEndpoint => ["Remoter Endpunkt", "Remote endpoint"],
+    CloseTcpConnection => ["TCP-Verbindung schließen", "Close TCP connection"],
+    FilterEstablished => ["Hergestellt", "Established"],
+    FilterListening => ["Abhörend", "Listening"],
+    FilterUdp => ["UDP", "UDP"],
+    ConnectionsSummary => [
+        "Gesamt: {} | Hergestellt: {} | Abhörend: {} | UDP: {}",
+        "Total: {} | Established: {} | Listening: {} | UDP: {}",
+    ],
 }
 
 /// Unit words that follow the UI language (used by the formatters).

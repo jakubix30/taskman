@@ -2,13 +2,14 @@
 //! Network), from the IP Helper owner-PID tables. These need no process
 //! handle and no privilege, so they cover service and SYSTEM processes too.
 
-use crate::actions::{ConnectionProtocol, ProcessConnection, TcpState};
+use crate::actions::{ConnectionProtocol, ProcessConnection, SystemConnection, TcpState};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use tm_core::error::{Result, TmError};
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP_STATE_DELETE_TCB, MIB_TCP6ROW_OWNER_PID,
+    MIB_TCPROW_LH, MIB_TCPROW_LH_0, MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID,
+    MIB_UDPROW_OWNER_PID, SetTcpEntry, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
@@ -64,6 +65,81 @@ pub fn list_process_connections(pid: u32) -> Result<Vec<ProcessConnection>> {
         }
     }
     Ok(out)
+}
+
+/// Enumerate all TCP/UDP IPv4/IPv6 endpoints across every process.
+pub fn list_system_connections() -> Result<Vec<SystemConnection>> {
+    let mut out = Vec::new();
+    for row in table::<MIB_TCPROW_OWNER_PID>(Kind::Tcp4)? {
+        let state = TcpState::from_raw(row.dwState);
+        out.push(SystemConnection {
+            pid: row.dwOwningPid,
+            protocol: ConnectionProtocol::Tcp,
+            local: v4(row.dwLocalAddr, row.dwLocalPort),
+            remote: remote_of(state, v4(row.dwRemoteAddr, row.dwRemotePort)),
+            state: Some(state),
+        });
+    }
+    for row in table::<MIB_TCP6ROW_OWNER_PID>(Kind::Tcp6)? {
+        let state = TcpState::from_raw(row.dwState);
+        out.push(SystemConnection {
+            pid: row.dwOwningPid,
+            protocol: ConnectionProtocol::Tcp6,
+            local: v6(row.ucLocalAddr, row.dwLocalPort, row.dwLocalScopeId),
+            remote: remote_of(
+                state,
+                v6(row.ucRemoteAddr, row.dwRemotePort, row.dwRemoteScopeId),
+            ),
+            state: Some(state),
+        });
+    }
+    for row in table::<MIB_UDPROW_OWNER_PID>(Kind::Udp4)? {
+        out.push(SystemConnection {
+            pid: row.dwOwningPid,
+            protocol: ConnectionProtocol::Udp,
+            local: v4(row.dwLocalAddr, row.dwLocalPort),
+            remote: None,
+            state: None,
+        });
+    }
+    for row in table::<MIB_UDP6ROW_OWNER_PID>(Kind::Udp6)? {
+        out.push(SystemConnection {
+            pid: row.dwOwningPid,
+            protocol: ConnectionProtocol::Udp6,
+            local: v6(row.ucLocalAddr, row.dwLocalPort, row.dwLocalScopeId),
+            remote: None,
+            state: None,
+        });
+    }
+    Ok(out)
+}
+
+/// Terminate a single IPv4 TCP connection using `SetTcpEntry(MIB_TCP_STATE_DELETE_TCB)`.
+/// Requires administrator privileges on Windows.
+pub fn close_tcp_connection(local: SocketAddr, remote: SocketAddr) -> Result<()> {
+    let (SocketAddr::V4(l), SocketAddr::V4(r)) = (local, remote) else {
+        return Err(TmError::Unsupported(
+            "closing IPv6 TCP connections is not supported by SetTcpEntry",
+        ));
+    };
+    let row = MIB_TCPROW_LH {
+        Anonymous: MIB_TCPROW_LH_0 {
+            dwState: MIB_TCP_STATE_DELETE_TCB.0 as u32,
+        },
+        dwLocalAddr: u32::from_ne_bytes(l.ip().octets()),
+        dwLocalPort: u32::from(l.port().to_be()),
+        dwRemoteAddr: u32::from_ne_bytes(r.ip().octets()),
+        dwRemotePort: u32::from(r.port().to_be()),
+    };
+    let status = unsafe { SetTcpEntry(&row) };
+    if status == NO_ERROR.0 {
+        Ok(())
+    } else {
+        Err(TmError::platform(
+            "SetTcpEntry",
+            format!("Win32 error {status} (requires administrator privileges)"),
+        ))
+    }
 }
 
 /// A listener's "remote" is the all-zero placeholder, not a peer.

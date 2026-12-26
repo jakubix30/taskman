@@ -12,6 +12,7 @@ pub mod process_io;
 pub mod processes;
 pub mod services;
 pub mod startup;
+pub mod system_connections;
 pub mod threads;
 pub mod tools;
 pub mod users;

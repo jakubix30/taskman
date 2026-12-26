@@ -1223,6 +1223,22 @@ impl PlatformActions for BrokeredActions {
         self.local.empty_working_set(pid, expected_start_epoch_s)
     }
 
+    fn supports_system_connections(&self) -> bool {
+        true
+    }
+
+    fn list_system_connections(&self) -> Result<Vec<crate::actions::SystemConnection>> {
+        self.local.list_system_connections()
+    }
+
+    fn close_tcp_connection(
+        &self,
+        local: std::net::SocketAddr,
+        remote: std::net::SocketAddr,
+    ) -> Result<()> {
+        self.local.close_tcp_connection(local, remote)
+    }
+
     fn suspend_process_checked(
         &self,
         pid: u32,

@@ -369,6 +369,16 @@ pub struct ProcessConnection {
     pub state: Option<TcpState>,
 }
 
+/// System-wide TCP/UDP endpoint with owning PID (global Connections / TCPView tab).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemConnection {
+    pub pid: u32,
+    pub protocol: ConnectionProtocol,
+    pub local: std::net::SocketAddr,
+    pub remote: Option<std::net::SocketAddr>,
+    pub state: Option<TcpState>,
+}
+
 /// Digital signature classification for a loaded kernel driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DriverSignatureStatus {
@@ -734,6 +744,19 @@ pub trait PlatformActions: Send + Sync {
     }
     fn empty_working_set(&self, _pid: u32, _expected_start_epoch_s: Option<i64>) -> Result<()> {
         Err(tm_core::TmError::Unsupported("empty working set"))
+    }
+    fn supports_system_connections(&self) -> bool {
+        false
+    }
+    fn list_system_connections(&self) -> Result<Vec<SystemConnection>> {
+        Err(tm_core::TmError::Unsupported("system connections"))
+    }
+    fn close_tcp_connection(
+        &self,
+        _local: std::net::SocketAddr,
+        _remote: std::net::SocketAddr,
+    ) -> Result<()> {
+        Err(tm_core::TmError::Unsupported("close tcp connection"))
     }
     fn set_uac_virtualization_checked(
         &self,

@@ -84,11 +84,12 @@ pub enum Tab {
     Details,
     Services,
     Drivers,
+    Connections,
     Tools,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 9] = [
+    pub const ALL: [Tab; 10] = [
         Tab::Processes,
         Tab::Performance,
         Tab::AppHistory,
@@ -97,6 +98,7 @@ impl Tab {
         Tab::Details,
         Tab::Services,
         Tab::Drivers,
+        Tab::Connections,
         Tab::Tools,
     ];
 
@@ -112,6 +114,7 @@ impl Tab {
             Tab::Details => "details",
             Tab::Services => "services",
             Tab::Drivers => "drivers",
+            Tab::Connections => "connections",
             Tab::Tools => "tools",
         }
     }
@@ -131,6 +134,7 @@ impl Tab {
             Tab::Details => i18n::tr(K::TabDetails),
             Tab::Services => i18n::tr(K::TabServices),
             Tab::Drivers => i18n::tr(K::TabDrivers),
+            Tab::Connections => i18n::tr(K::TabConnections),
             Tab::Tools => i18n::tr(K::TabTools),
         }
     }
@@ -146,6 +150,7 @@ impl Tab {
             Tab::Details => Details,
             Tab::Services => Services,
             Tab::Drivers => Drivers,
+            Tab::Connections => Network,
             Tab::Tools => Tools,
         }
     }
@@ -463,6 +468,7 @@ pub struct TaskManApp {
     pub services_selected_name: Option<String>,
     // Kernel drivers tab.
     pub drivers: crate::tabs::drivers::State,
+    pub sys_connections: crate::tabs::system_connections::State,
 
     /// Pending cross-tab navigation ("Go to details" with exact identity).
     pub pending_details_focus: Option<PendingDetailsFocus>,
@@ -1324,6 +1330,7 @@ impl TaskManApp {
             pending_dump_pick: None,
             services_selected_name: None,
             drivers,
+            sys_connections: crate::tabs::system_connections::State::default(),
             pending_details_focus: None,
             scroll_to_pid: None,
             engine_started: false,
@@ -2481,6 +2488,7 @@ fn tab_from_cli(name: &str) -> Option<Tab> {
         "details" => Some(Tab::Details),
         "services" | "dienste" => Some(Tab::Services),
         "drivers" | "treiber" => Some(Tab::Drivers),
+        "connections" | "verbindungen" => Some(Tab::Connections),
         "tools" | "werkzeuge" => Some(Tab::Tools),
         _ => None,
     }
@@ -2694,6 +2702,7 @@ impl eframe::App for TaskManApp {
                     Tab::Details => crate::tabs::details::show(self, ui),
                     Tab::Services => crate::tabs::services::show(self, ui),
                     Tab::Drivers => crate::tabs::drivers::show(self, ui),
+                    Tab::Connections => crate::tabs::system_connections::show(self, ui),
                     Tab::Tools => crate::tabs::tools::show(self, ui),
                 }
                 // Keep the content target alive while the first sample loads
@@ -3068,7 +3077,7 @@ impl TaskManApp {
                 );
             }
             Tab::Drivers => self.drivers.scroll_to_selection(ctx),
-            Tab::Tools => {}
+            Tab::Connections | Tab::Tools => {}
         }
     }
 
@@ -3212,7 +3221,7 @@ impl TaskManApp {
                 );
             }
             Tab::Drivers => self.drivers.commit_search(ctx, &q),
-            Tab::Tools => {}
+            Tab::Connections | Tab::Tools => {}
         }
     }
 
