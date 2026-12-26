@@ -26,6 +26,7 @@ mod net_info;
 mod package;
 mod storage_temp;
 mod thermal;
+pub(crate) mod tools;
 
 /// Test-only handles into the ETW network trace, so integration tests can
 /// tell "no events" apart from "pruned away" without exposing the module.

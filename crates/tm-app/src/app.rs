@@ -84,10 +84,11 @@ pub enum Tab {
     Details,
     Services,
     Drivers,
+    Tools,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 9] = [
         Tab::Processes,
         Tab::Performance,
         Tab::AppHistory,
@@ -96,6 +97,7 @@ impl Tab {
         Tab::Details,
         Tab::Services,
         Tab::Drivers,
+        Tab::Tools,
     ];
 
     /// Canonical key used by `--tab=`, the default-start-page setting and
@@ -110,6 +112,7 @@ impl Tab {
             Tab::Details => "details",
             Tab::Services => "services",
             Tab::Drivers => "drivers",
+            Tab::Tools => "tools",
         }
     }
 
@@ -128,6 +131,7 @@ impl Tab {
             Tab::Details => i18n::tr(K::TabDetails),
             Tab::Services => i18n::tr(K::TabServices),
             Tab::Drivers => i18n::tr(K::TabDrivers),
+            Tab::Tools => i18n::tr(K::TabTools),
         }
     }
 
@@ -142,6 +146,7 @@ impl Tab {
             Tab::Details => Details,
             Tab::Services => Services,
             Tab::Drivers => Drivers,
+            Tab::Tools => Tools,
         }
     }
 }
@@ -2476,6 +2481,7 @@ fn tab_from_cli(name: &str) -> Option<Tab> {
         "details" => Some(Tab::Details),
         "services" | "dienste" => Some(Tab::Services),
         "drivers" | "treiber" => Some(Tab::Drivers),
+        "tools" | "werkzeuge" => Some(Tab::Tools),
         _ => None,
     }
 }
@@ -2688,6 +2694,7 @@ impl eframe::App for TaskManApp {
                     Tab::Details => crate::tabs::details::show(self, ui),
                     Tab::Services => crate::tabs::services::show(self, ui),
                     Tab::Drivers => crate::tabs::drivers::show(self, ui),
+                    Tab::Tools => crate::tabs::tools::show(self, ui),
                 }
                 // Keep the content target alive while the first sample loads
                 // or a page has no rows yet.
@@ -3061,6 +3068,7 @@ impl TaskManApp {
                 );
             }
             Tab::Drivers => self.drivers.scroll_to_selection(ctx),
+            Tab::Tools => {}
         }
     }
 
@@ -3204,6 +3212,7 @@ impl TaskManApp {
                 );
             }
             Tab::Drivers => self.drivers.commit_search(ctx, &q),
+            Tab::Tools => {}
         }
     }
 

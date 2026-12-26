@@ -13,5 +13,6 @@ pub mod processes;
 pub mod services;
 pub mod startup;
 pub mod threads;
+pub mod tools;
 pub mod users;
 pub mod value_columns;

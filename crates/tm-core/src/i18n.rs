@@ -1516,6 +1516,7 @@ keys! {
     SmartColAttribute => ["Attribut", "Attribute"],
     SmartColRawHex => ["Rohwert (Hex)", "Raw (Hex)"],
     SmartColDecimal => ["Dezimal", "Decimal"],
+    TabTools => ["Werkzeuge", "Tools"],
 }
 
 /// Unit words that follow the UI language (used by the formatters).
