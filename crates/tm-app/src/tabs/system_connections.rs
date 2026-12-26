@@ -409,7 +409,7 @@ pub fn show(app: &mut TaskManApp, ui: &mut egui::Ui) {
     });
 
     let cols = columns();
-    let mut table = tablekit::TmTable::new(TABLE_ID, cols, None);
+    let mut table = app.make_table(TABLE_ID, cols);
     let avail = tablekit::table_avail(ui);
 
     let mut action_jump_pid: Option<u32> = None;
@@ -433,7 +433,8 @@ pub fn show(app: &mut TaskManApp, ui: &mut egui::Ui) {
                 let e = &entries[ri];
                 let k = key_of(e.conn);
                 let selected = app.sys_connections.selected == Some(k);
-                let (rect, resp) = table.row(ui, &pal, selected, format!("{:?}", k));
+                let (rect, resp) =
+                    table.row(ui, &pal, selected, format!("{ri}:{:?}:{}", k, e.is_closed));
 
                 if e.is_new && !selected {
                     ui.painter().rect_filled(
@@ -514,6 +515,7 @@ pub fn show(app: &mut TaskManApp, ui: &mut egui::Ui) {
             app.sys_connections.sort = tablekit::SortState::new(col, true);
         }
     }
+    app.persist_table(&table);
 
     if let Some((local, remote)) = action_close_conn {
         let actions = app.actions.clone();
