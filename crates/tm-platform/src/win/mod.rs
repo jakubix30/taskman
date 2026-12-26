@@ -693,6 +693,9 @@ impl PlatformActions for WinActions {
     fn suspend_process(&self, pid: u32, suspend: bool) -> Result<()> {
         process_ops::suspend_process(pid, suspend)
     }
+    fn empty_working_set(&self, pid: u32, expected_start_epoch_s: Option<i64>) -> Result<()> {
+        process_ops::empty_working_set(pid, expected_start_epoch_s)
+    }
     fn suspend_process_checked(
         &self,
         pid: u32,

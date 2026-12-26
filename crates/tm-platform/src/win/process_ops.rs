@@ -2447,6 +2447,70 @@ pub fn well_known_sid_name(sid: &str) -> Option<&'static str> {
     }
 }
 
+/// Trim the working set of a single process (verified against PID reuse).
+pub fn empty_working_set(pid: u32, expected_start_epoch_s: Option<i64>) -> Result<()> {
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    let access = th::PROCESS_SET_QUOTA | th::PROCESS_QUERY_LIMITED_INFORMATION;
+    let handle = open_process_verified(pid, access, expected_start_epoch_s)?;
+    let res = unsafe { EmptyWorkingSet(handle) };
+    let _ = unsafe { CloseHandle(handle) };
+    res.map_err(|e| TmError::platform("EmptyWorkingSet", e.to_string()))
+}
+
+/// Trim working sets across all accessible processes and return
+/// `(trimmed_count, approx_freed_bytes)`.
+pub fn empty_all_working_sets() -> Result<(usize, u64)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let avail_ram = || -> u64 {
+        let mut ms = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_ok() {
+            ms.ullAvailPhys
+        } else {
+            0
+        }
+    };
+
+    let before = avail_ram();
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
+        .map_err(|e| TmError::platform("CreateToolhelp32Snapshot", e.to_string()))?;
+
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut trimmed = 0usize;
+    let access = th::PROCESS_SET_QUOTA | th::PROCESS_QUERY_LIMITED_INFORMATION;
+
+    if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+        loop {
+            let pid = entry.th32ProcessID;
+            if pid > 4
+                && let Ok(h) = unsafe { th::OpenProcess(access, false, pid) }
+            {
+                if unsafe { EmptyWorkingSet(h) }.is_ok() {
+                    trimmed += 1;
+                }
+                let _ = unsafe { CloseHandle(h) };
+            }
+            if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    let _ = unsafe { CloseHandle(snap) };
+    let after = avail_ram();
+    Ok((trimmed, after.saturating_sub(before)))
+}
+
 /// SID behind a canonical well-known account name. Used when the process
 /// token cannot be opened but the service catalog knows the account; these
 /// three SIDs are fixed by Windows, so this is identity, not a guess.

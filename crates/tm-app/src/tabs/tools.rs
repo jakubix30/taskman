@@ -17,6 +17,14 @@ struct ToolCardMeta {
 
 const TOOL_CARDS: &[ToolCardMeta] = &[
     ToolCardMeta {
+        id: RepairToolId::FreeRam,
+        title: "Free RAM (Empty Working Sets)",
+        desc: "Trims unused working-set pages from accessible running processes to reclaim physical memory.",
+        detail: "EmptyWorkingSet across accessible processes (run elevated to include system processes)",
+        needs_admin: false,
+        confirm_msg: None,
+    },
+    ToolCardMeta {
         id: RepairToolId::RestartExplorer,
         title: "Restart Windows Explorer",
         desc: "Restarts explorer.exe when the taskbar, Start menu, or desktop freezes.",

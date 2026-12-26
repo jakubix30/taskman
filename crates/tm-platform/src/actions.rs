@@ -732,6 +732,9 @@ pub trait PlatformActions: Send + Sync {
     ) -> Result<()> {
         Err(tm_core::TmError::Unsupported("efficiency mode"))
     }
+    fn empty_working_set(&self, _pid: u32, _expected_start_epoch_s: Option<i64>) -> Result<()> {
+        Err(tm_core::TmError::Unsupported("empty working set"))
+    }
     fn set_uac_virtualization_checked(
         &self,
         _pid: u32,

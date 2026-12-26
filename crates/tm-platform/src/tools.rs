@@ -2,6 +2,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepairToolId {
+    FreeRam,
     RestartExplorer,
     ResetSpooler,
     RestartSearch,
@@ -19,7 +20,12 @@ pub struct RepairToolSpec {
 }
 
 impl RepairToolId {
-    pub const ALL: [RepairToolSpec; 7] = [
+    pub const ALL: [RepairToolSpec; 8] = [
+        RepairToolSpec {
+            id: Self::FreeRam,
+            needs_admin: false,
+            confirm_required: false,
+        },
         RepairToolSpec {
             id: Self::RestartExplorer,
             needs_admin: false,

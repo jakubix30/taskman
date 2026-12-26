@@ -9,6 +9,14 @@ use std::process::Command;
 
 pub fn run(id: RepairToolId) -> Result<String, String> {
     match id {
+        RepairToolId::FreeRam => super::process_ops::empty_all_working_sets()
+            .map(|(count, freed)| {
+                format!(
+                    "Trimmed {count} processes (freed {}).",
+                    tm_core::format::format_bytes_loc(freed)
+                )
+            })
+            .map_err(|e| format!("Failed to free RAM: {e}")),
         RepairToolId::RestartExplorer => restart_explorer(),
         RepairToolId::IconCacheLight => icon_cache_light(),
         RepairToolId::IconCacheHard => icon_cache_hard(),

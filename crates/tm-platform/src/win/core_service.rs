@@ -1219,6 +1219,10 @@ impl PlatformActions for BrokeredActions {
         self.suspend_process_checked(pid, None, suspend)
     }
 
+    fn empty_working_set(&self, pid: u32, expected_start_epoch_s: Option<i64>) -> Result<()> {
+        self.local.empty_working_set(pid, expected_start_epoch_s)
+    }
+
     fn suspend_process_checked(
         &self,
         pid: u32,
